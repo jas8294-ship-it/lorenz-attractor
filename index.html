@@ -25,13 +25,35 @@ function rk4(u,h,s,r,b){const f=v=>lorenz(v,s,r,b),add=(v,k,a)=>v.map((x,i)=>x+a
 function solve(u,s,r,b,T,h){const p={x:[u[0]],y:[u[1]],z:[u[2]],t:[0]};let t=0;const n=Math.ceil(T/h);if(n>100000)throw Error('Choose a larger step size or shorter time (maximum 100,000 steps).');const stride=Math.max(1,Math.ceil(n/12000));for(let i=0;i<n;i++){const dt=Math.min(h,T-t);if(dt<=0)break;u=rk4(u,dt,s,r,b);t+=dt;if(u.some(v=>!Number.isFinite(v)||Math.abs(v)>1e8))throw Error('Numerical solution diverged. Try a smaller step size.');if((i+1)%stride===0||i===n-1){p.x.push(u[0]);p.y.push(u[1]);p.z.push(u[2]);p.t.push(t);}}return p;}
 const line=(p,name,color)=>({type:'scatter3d',mode:'lines',x:p.x,y:p.y,z:p.z,name,line:{color,width:3}});
 const marker=(pts,name,color)=>({type:'scatter3d',mode:'markers',x:pts.map(p=>p[0]),y:pts.map(p=>p[1]),z:pts.map(p=>p[2]),name,marker:{size:5,color}});
-// A cat glyph anchored to the actual 3D position (not a screen overlay).
-const cat=(pt,name,secondary=false)=>({type:'scatter3d',mode:'text',x:[pt[0]],y:[pt[1]],z:[pt[2]],name,text:['🐈‍⬛'],textposition:'middle center',textfont:{size:23,color:'#111111',family:'Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif'},hovertemplate:name+'<br>x: %{x:.3f}<br>y: %{y:.3f}<br>z: %{z:.3f}<extra></extra>',showlegend:false});
+// A real 3D cat mesh, independent of emoji/font support.
+const shape={x:[],y:[],z:[],i:[],j:[],k:[]};
+function ellipsoid(cx,cy,cz,rx,ry,rz){
+  const base=shape.x.length, M=10,N=16;
+  for(let a=0;a<=M;a++)for(let b=0;b<N;b++){
+    const t=Math.PI*a/M,f=2*Math.PI*b/N;
+    shape.x.push(cx+rx*Math.sin(t)*Math.cos(f));
+    shape.y.push(cy+ry*Math.sin(t)*Math.sin(f));
+    shape.z.push(cz+rz*Math.cos(t));
+  }
+  for(let a=0;a<M;a++)for(let b=0;b<N;b++){
+    const p=base+a*N+b,q=base+a*N+(b+1)%N;
+    shape.i.push(p,q);shape.j.push(q,q+N);shape.k.push(p+N,p+N);
+  }
+}
+function ear(x){const b=shape.x.length;shape.x.push(x-.17,x+.17,x,x);shape.y.push(-.16,-.16,.16,0);shape.z.push(.43,.43,.43,.88);for(const f of [[0,1,3],[1,2,3],[2,0,3],[0,2,1]]){shape.i.push(b+f[0]);shape.j.push(b+f[1]);shape.k.push(b+f[2]);}}
+ellipsoid(0,0,-.25,.39,.25,.48); // body
+ellipsoid(0,-.08,.28,.37,.29,.32); // head
+ ear(-.23);ear(.23);
+ellipsoid(-.24,-.12,-.65,.19,.23,.13);ellipsoid(.24,-.12,-.65,.19,.23,.13);
+for(let n=0;n<=12;n++){const t=n/12;ellipsoid(.30+.48*Math.sin(t*1.9),.12,-.48+.85*t,.095,.095,.095);}
+let catScale=1;
+function catCoords(pt){return ['x','y','z'].map((key,d)=>shape[key].map(v=>pt[d]+catScale*v));}
+const cat=(pt,name)=>{const [x,y,z]=catCoords(pt);return {type:'mesh3d',x,y,z,i:shape.i,j:shape.j,k:shape.k,color:'#151515',flatshading:false,lighting:{ambient:.8,diffuse:.65,specular:.15},name,showlegend:false,hoverinfo:'skip'};};
 const defaultCamera=()=>({eye:{x:0.12,y:-2.1,z:0.65},up:{x:0,y:0,z:1},center:{x:0,y:0,z:0},projection:{type:"orthographic"}});
 const layout={margin:{l:0,r:0,t:30,b:0},title:'3D phase portrait',scene:{camera:defaultCamera(),dragmode:'turntable',xaxis:{title:'x'},yaxis:{title:'y'},zaxis:{title:'z'},aspectmode:'data'},uirevision:'camera',legend:{orientation:'h'}};
 const config={responsive:true,displaylogo:false};
 function halt(){clearTimeout(timer);timer=null;generation++;}
-async function update(){halt();busy=true;if(!$('controls').reportValidity()){busy=false;return;}try{if(typeof Plotly==='undefined')throw Error('Plotly could not load. Check your internet connection.');const s=val('sigma'),r=val('rho'),b=val('beta'),T=val('T'),h=val('h'),u=[val('x0'),val('y0'),val('z0')];const p=solve(u,s,r,b,T,h);const next=[line(p,'Trajectory','#ec4899')];let q=null;if($('compare').checked){q=solve([u[0]+val('eps'),u[1],u[2]],s,r,b,T,h);next.push(line(q,'Perturbed trajectory','#9333ea'));}next.push(marker([u],'Initial position','#ec4899'));if(q)next.push(marker([[u[0]+val('eps'),u[1],u[2]]],'Perturbed start','#9333ea'));if($('eq').checked){const e=[[0,0,0]];if(r>1){const a=Math.sqrt(b*(r-1));e.push([a,a,r-1],[-a,-a,r-1]);}next.push(marker(e,'Equilibria','#15803d'));}paths=q?[p,q]:[p];cursor=1;traces=next;for(const [i,path] of paths.entries()){for(const key of ['x','y','z'])traces[i][key]=path[key].slice(0,1); }for(const [i,path] of paths.entries()){const j=0;traces.push(cat([path.x[j],path.y[j],path.z[j]],i?'Perturbed current position':'Current position',Boolean(i)));}for(const key of ['x','y','z']){const values=paths.flatMap(path=>path[key]);const lo=Math.min(...values),hi=Math.max(...values),pad=Math.max(0.5,(hi-lo)*0.08);layout.scene[key+'axis'].range=[lo-pad,hi+pad];layout.scene[key+'axis'].autorange=false;}$('clock').textContent='t = 0.00';await Plotly.react('phase',traces,layout,config);const series=[];for(const [i,key] of ['x','y','z'].entries()){const color=['#2563eb','#15803d','#9333ea'][i];series.push({x:p.t,y:p[key],name:key+'(t)',mode:'lines',line:{color,width:1.5}});if(q)series.push({x:q.t,y:q[key],name:key+' perturbed',mode:'lines',line:{color,dash:'dot',width:1}});}await Plotly.react('series',series,{title:'Time series',margin:{l:50,r:15,t:45,b:45},xaxis:{title:'Time t'},legend:{orientation:'h'}},config);$('status').textContent='Computed '+Math.ceil(T/h).toLocaleString()+' RK4 steps per trajectory. Press Play to start.';}catch(e){$('status').textContent=e.message;}finally{busy=false;}}
+async function update(){halt();busy=true;if(!$('controls').reportValidity()){busy=false;return;}try{if(typeof Plotly==='undefined')throw Error('Plotly could not load. Check your internet connection.');const s=val('sigma'),r=val('rho'),b=val('beta'),T=val('T'),h=val('h'),u=[val('x0'),val('y0'),val('z0')];const p=solve(u,s,r,b,T,h);const next=[line(p,'Trajectory','#ec4899')];let q=null;if($('compare').checked){q=solve([u[0]+val('eps'),u[1],u[2]],s,r,b,T,h);next.push(line(q,'Perturbed trajectory','#9333ea'));}next.push(marker([u],'Initial position','#ec4899'));if(q)next.push(marker([[u[0]+val('eps'),u[1],u[2]]],'Perturbed start','#9333ea'));if($('eq').checked){const e=[[0,0,0]];if(r>1){const a=Math.sqrt(b*(r-1));e.push([a,a,r-1],[-a,-a,r-1]);}next.push(marker(e,'Equilibria','#15803d'));}paths=q?[p,q]:[p];catScale=Math.max(.15,...['x','y','z'].map(key=>{const v=paths.flatMap(p=>p[key]);return (Math.max(...v)-Math.min(...v))*.035;}));cursor=1;traces=next;for(const [i,path] of paths.entries()){for(const key of ['x','y','z'])traces[i][key]=path[key].slice(0,1); }for(const [i,path] of paths.entries()){const j=0;traces.push(cat([path.x[j],path.y[j],path.z[j]],i?'Perturbed current position':'Current position',Boolean(i)));}for(const key of ['x','y','z']){const values=paths.flatMap(path=>path[key]);const lo=Math.min(...values),hi=Math.max(...values),pad=Math.max(1.2*catScale,0.5,(hi-lo)*0.08);layout.scene[key+'axis'].range=[lo-pad,hi+pad];layout.scene[key+'axis'].autorange=false;}$('clock').textContent='t = 0.00';await Plotly.react('phase',traces,layout,config);const series=[];for(const [i,key] of ['x','y','z'].entries()){const color=['#2563eb','#15803d','#9333ea'][i];series.push({x:p.t,y:p[key],name:key+'(t)',mode:'lines',line:{color,width:1.5}});if(q)series.push({x:q.t,y:q[key],name:key+' perturbed',mode:'lines',line:{color,dash:'dot',width:1}});}await Plotly.react('series',series,{title:'Time series',margin:{l:50,r:15,t:45,b:45},xaxis:{title:'Time t'},legend:{orientation:'h'}},config);$('status').textContent='Computed '+Math.ceil(T/h).toLocaleString()+' RK4 steps per trajectory. Press Play to start.';}catch(e){$('status').textContent=e.message;}finally{busy=false;}}
 // Animate the already computed RK4 samples, without changing the solver.
 async function renderFrame(){
   if(!paths.length)return;
@@ -39,7 +61,7 @@ async function renderFrame(){
   for(const [j,p] of paths.entries()){
     const i=Math.min(cursor,p.x.length)-1;
     ids.push(j);xs.push(p.x.slice(0,i+1));ys.push(p.y.slice(0,i+1));zs.push(p.z.slice(0,i+1));
-    ids.push(traces.length-paths.length+j);xs.push([p.x[i]]);ys.push([p.y[i]]);zs.push([p.z[i]]);
+    ids.push(traces.length-paths.length+j);const [cx,cy,cz]=catCoords([p.x[i],p.y[i],p.z[i]]);xs.push(cx);ys.push(cy);zs.push(cz);
   }
   $('clock').textContent='t = '+paths[0].t[cursor-1].toFixed(2);
   await Plotly.restyle('phase',{x:xs,y:ys,z:zs},ids);
