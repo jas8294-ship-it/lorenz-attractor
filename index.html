@@ -1,0 +1,469 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Lorenz Attractor Explorer</title>
+
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #f4f6f9;
+    margin: 20px;
+    color: #17283e;
+}
+
+h1 {
+    text-align: center;
+}
+
+.container {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+}
+
+.controls {
+    width: 250px;
+    background: white;
+    padding: 20px;
+    border-radius: 10px;
+}
+
+.plots {
+    flex: 1;
+    min-width: 300px;
+}
+
+label {
+    display: block;
+    margin-top: 12px;
+}
+
+input[type="number"] {
+    width: 95%;
+    padding: 6px;
+    margin-top: 4px;
+}
+
+button {
+    background: #245a9c;
+    color: white;
+    padding: 10px;
+    border: none;
+    border-radius: 5px;
+    margin-top: 15px;
+    cursor: pointer;
+}
+
+#plot {
+    height: 600px;
+    background: white;
+}
+
+#timeseries {
+    height: 350px;
+    background: white;
+}
+</style>
+</head>
+
+<body>
+
+<h1>Lorenz Attractor Explorer</h1>
+
+<p style="text-align:center">
+    Fourth-order Runge-Kutta method
+</p>
+
+<div class="container">
+
+<div class="controls">
+
+<h3>System Parameters</h3>
+
+<label>σ (Sigma)</label>
+<input type="number" id="sigma" value="10" step="0.1">
+
+<label>ρ (Rho)</label>
+<input type="number" id="rho" value="28" step="0.1">
+
+<label>β (Beta)</label>
+<input type="number" id="beta"
+       value="2.6666666666666665" step="0.1">
+
+<h3>Initial Conditions</h3>
+
+<label>x₀</label>
+<input type="number" id="x0" value="1" step="any">
+
+<label>y₀</label>
+<input type="number" id="y0" value="1" step="any">
+
+<label>z₀</label>
+<input type="number" id="z0" value="1" step="any">
+
+<h3>Numerical Integration</h3>
+
+<label>Final time</label>
+<input type="number" id="T" value="50" step="5">
+
+<label>Step size</label>
+<input type="number" id="h" value="0.01" step="0.001">
+
+<h3>Sensitivity to Initial Conditions</h3>
+
+<label>
+<input type="checkbox" id="compare">
+Compare nearby trajectory
+</label>
+
+<label>Perturbation ε</label>
+<input type="number" id="epsilon"
+       value="0.0001" step="any">
+
+<label>
+<input type="checkbox" id="equilibria" checked>
+Show equilibrium points
+</label>
+
+<button onclick="updatePlot()">Update Plot</button>
+<button onclick="reset()">Reset</button>
+
+<p id="status"></p>
+
+</div>
+
+<div class="plots">
+    <div id="plot"></div>
+    <div id="timeseries"></div>
+</div>
+
+</div>
+
+<script>
+
+// --------------------------------
+// Lorenz vector field
+// --------------------------------
+
+function lorenz(u, sigma, rho, beta) {
+
+    const [x, y, z] = u;
+
+    return [
+        sigma * (y - x),
+        x * (rho - z) - y,
+        x * y - beta * z
+    ];
+}
+
+
+// --------------------------------
+// Fourth-order Runge-Kutta method
+// --------------------------------
+
+function rk4(u, h, sigma, rho, beta) {
+
+    const f = v => lorenz(v, sigma, rho, beta);
+
+    const add = (v, k, a) =>
+        v.map((value, i) => value + a * k[i]);
+
+    const k1 = f(u);
+    const k2 = f(add(u, k1, h / 2));
+    const k3 = f(add(u, k2, h / 2));
+    const k4 = f(add(u, k3, h));
+
+    return u.map((value, i) =>
+        value + h * (
+            k1[i] +
+            2 * k2[i] +
+            2 * k3[i] +
+            k4[i]
+        ) / 6
+    );
+}
+
+
+// --------------------------------
+// Compute numerical trajectory
+// --------------------------------
+
+function trajectory(u0, sigma, rho, beta, T, h) {
+
+    let u = [...u0];
+
+    let X = [u[0]];
+    let Y = [u[1]];
+    let Z = [u[2]];
+    let time = [0];
+
+    const N = Math.ceil(T / h);
+
+    if (N > 100000) {
+        throw new Error(
+            "Too many steps. Increase h or decrease T."
+        );
+    }
+
+    for (let i = 0; i < N; i++) {
+
+        const dt = Math.min(h, T - i*h);
+
+        u = rk4(u, dt, sigma, rho, beta);
+
+        if (u.some(v => !Number.isFinite(v)
+                      || Math.abs(v) > 1e8)) {
+            throw new Error(
+                "Numerical divergence. Reduce step size."
+            );
+        }
+
+        X.push(u[0]);
+        Y.push(u[1]);
+        Z.push(u[2]);
+        time.push(Math.min((i + 1)*h, T));
+    }
+
+    return {X, Y, Z, time};
+}
+
+
+// --------------------------------
+// Read input and update plots
+// --------------------------------
+
+function updatePlot() {
+
+    const value = id =>
+        document.getElementById(id).valueAsNumber;
+
+    const sigma = value("sigma");
+    const rho = value("rho");
+    const beta = value("beta");
+
+    const x0 = value("x0");
+    const y0 = value("y0");
+    const z0 = value("z0");
+
+    const T = value("T");
+    const h = value("h");
+    const epsilon = value("epsilon");
+
+    const status = document.getElementById("status");
+
+    if (![sigma,rho,beta,x0,y0,z0,T,h,epsilon]
+        .every(Number.isFinite)
+        || h <= 0 || T <= 0) {
+
+        status.textContent = "Enter valid parameters.";
+        return;
+    }
+
+    try {
+
+    const P = trajectory(
+        [x0,y0,z0], sigma,rho,beta,T,h
+    );
+
+    let traces = [
+
+        {
+            x: P.X,
+            y: P.Y,
+            z: P.Z,
+            type: "scatter3d",
+            mode: "lines",
+            name: "Trajectory",
+            line: {
+                color: "royalblue",
+                width: 3
+            }
+        },
+
+        {
+            x: [x0],
+            y: [y0],
+            z: [z0],
+            type: "scatter3d",
+            mode: "markers",
+            name: "Initial position",
+            marker: {
+                color: "red",
+                size: 6
+            }
+        }
+    ];
+
+
+    // Time-series plots
+
+    let series = [
+        {
+            x: P.time,
+            y: P.X,
+            name: "x(t)",
+            line: {color: "royalblue"}
+        },
+        {
+            x: P.time,
+            y: P.Y,
+            name: "y(t)",
+            line: {color: "green"}
+        },
+        {
+            x: P.time,
+            y: P.Z,
+            name: "z(t)",
+            line: {color: "purple"}
+        }
+    ];
+
+
+    // Nearby trajectory
+
+    if (document.getElementById("compare").checked) {
+
+        const Q = trajectory(
+            [x0 + epsilon, y0, z0],
+            sigma,rho,beta,T,h
+        );
+
+        traces.push({
+            x: Q.X,
+            y: Q.Y,
+            z: Q.Z,
+            type: "scatter3d",
+            mode: "lines",
+            name: "Perturbed trajectory",
+            line: {
+                color: "orange",
+                width: 3
+            }
+        });
+
+        series.push({
+            x: Q.time,
+            y: Q.X,
+            name: "Perturbed x(t)",
+            line: {color: "orange", dash: "dot"}
+        });
+    }
+
+
+    // Equilibrium points
+
+    if (document.getElementById("equilibria").checked) {
+
+        traces.push({
+            x: [0],
+            y: [0],
+            z: [0],
+            type: "scatter3d",
+            mode: "markers",
+            name: "Origin",
+            marker: {
+                color: "black",
+                size: 5
+            }
+        });
+
+        if (rho > 1 && beta > 0) {
+
+            const a = Math.sqrt(beta * (rho - 1));
+
+            traces.push({
+                x: [a, -a],
+                y: [a, -a],
+                z: [rho - 1, rho - 1],
+                type: "scatter3d",
+                mode: "markers",
+                name: "Nonzero equilibria",
+                marker: {
+                    color: "green",
+                    size: 6
+                }
+            });
+        }
+    }
+
+
+    // 3D phase portrait
+
+    Plotly.react("plot", traces, {
+
+        title: "Lorenz System: Phase Portrait",
+
+        scene: {
+            xaxis: {title: "x"},
+            yaxis: {title: "y"},
+            zaxis: {title: "z"},
+            aspectmode: "data"
+        },
+
+        uirevision: "camera",
+
+        margin: {
+            l: 0,
+            r: 0,
+            b: 0,
+            t: 50
+        }
+
+    }, {responsive: true});
+
+
+    // Time-series graph
+
+    Plotly.react("timeseries", series, {
+
+        title: "Solutions as Functions of Time",
+
+        xaxis: {title: "Time"},
+        yaxis: {title: "Solution"}
+
+    }, {responsive: true});
+
+    status.textContent = "Integration complete.";
+
+    } catch(error) {
+        status.textContent = error.message;
+    }
+}
+
+
+// --------------------------------
+// Reset to classical parameters
+// --------------------------------
+
+function reset() {
+
+    document.getElementById("sigma").value = 10;
+    document.getElementById("rho").value = 28;
+    document.getElementById("beta").value = 8/3;
+
+    document.getElementById("x0").value = 1;
+    document.getElementById("y0").value = 1;
+    document.getElementById("z0").value = 1;
+
+    document.getElementById("T").value = 50;
+    document.getElementById("h").value = 0.01;
+    document.getElementById("epsilon").value = 0.0001;
+
+    document.getElementById("compare").checked = false;
+    document.getElementById("equilibria").checked = true;
+
+    updatePlot();
+}
+
+updatePlot();
+
+</script>
+
+</body>
+</html>
